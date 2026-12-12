@@ -1,7 +1,7 @@
 {
   "name": "whatsapp-star6-bot",
-  "version": "4.0.0",
-  "description": "Star6 WhatsApp Bot - Pro Edition with AI, Stickers, OCR, Weather",
+  "version": "5.0.0",
+  "description": "Star6 WhatsApp Bot - Ultimate Edition with Anti-Ban & Advanced Features",
   "type": "module",
   "main": "index.js",
   "engines": {
@@ -13,8 +13,9 @@
   },
   "dependencies": {
     "@distube/ytdl-core": "^4.16.4",
-    "@whiskeysockets/baileys": "^7.1.1",
+    "@whiskeysockets/baileys": "^7.2.0",
     "axios": "^1.7.9",
+    "baileys-antiban": "^4.10.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "ffmpeg-static": "^5.2.0",

@@ -1,9 +1,19 @@
-```javascript
+// ═══════════════════════════════════════════════════════════════
+// STAR6 BOT - Complete Edition
+// WhatsApp Bot with Baileys, Redis Session, YouTube Download
+// ═══════════════════════════════════════════════════════════════
+
 import 'dotenv/config';
 import express from 'express';
 import makeWASocket, {
-    DisconnectReason, fetchLatestWaWebVersion, Browsers, delay,
-    downloadMediaMessage, initAuthCreds, BufferJSON, proto,
+    DisconnectReason,
+    fetchLatestWaWebVersion,
+    Browsers,
+    delay,
+    downloadMediaMessage,
+    initAuthCreds,
+    BufferJSON,
+    proto,
 } from '@whiskeysockets/baileys';
 import Pino from 'pino';
 import axios from 'axios';
@@ -17,8 +27,14 @@ import youtubedl from 'youtube-dl-exec';
 import { wrapSocket, classifyDisconnect } from 'baileys-antiban';
 import { search as aptoideSearch, download as aptoideDownload } from 'aptoide-scraper';
 
+// ═══════════════════════════════════════════════
+// تهيئة FFmpeg
+// ═══════════════════════════════════════════════
 ffmpeg.setFfmpegPath(ffmpegPath);
 
+// ═══════════════════════════════════════════════
+// الإعدادات العامة
+// ═══════════════════════════════════════════════
 const PHONE_NUMBER = process.env.PHONE_NUMBER || '212619008366';
 const PREFIX = process.env.PREFIX || '.';
 const PORT = process.env.PORT || 3000;
@@ -28,54 +44,108 @@ const MAX_FILE_SIZE_MB = 500;
 const MAX_PAIRING_ATTEMPTS = 3;
 let pairingAttempts = 0;
 
+// ═══════════════════════════════════════════════
+// التحقق من المتغيرات الضرورية
+// ═══════════════════════════════════════════════
 if (!REDIS_URL) {
-    console.error('❌ REDIS_URL غير موجود!');
+    console.error('❌ REDIS_URL غير موجود فـ Environment Variables!');
+    console.error('💡 سير لـ Render → Environment → زيد REDIS_URL');
     process.exit(1);
 }
 
+// ═══════════════════════════════════════════════
+// القائمة الرئيسية
+// ═══════════════════════════════════════════════
 const MENU = `╭━━━『 *🤖 STAR6 BOT* 』━━━╮
-🎵 ${PREFIX}song <اسم> — أغنية MP3
-🎬 ${PREFIX}play <اسم> — فيديو
-📺 ${PREFIX}channel <اسم> — قناة يوتيوب
-📦 ${PREFIX}apk <اسم> — تطبيق APK
-🖼️ ${PREFIX}sticker — ملصق (رد على صورة/فيديو)
-🖼️ ${PREFIX}toimg — ملصق لصورة (رد على ملصق)
-🖼️ ${PREFIX}enhance — تحسين جودة (رد على صورة)
-🖼️ ${PREFIX}ocr — نص من صورة (رد على صورة)
-🌤️ ${PREFIX}weather <مدينة>
-🎲 ${PREFIX}suggest — اقتراحات
-⚙️ ${PREFIX}menu
-╰━━━━━━━━━━━━━━━━━━━━╯`;
 
+🎵 *الأوامر ديال الأغاني:*
+• ${PREFIX}song <اسم> — تحميل أغنية MP3
+• ${PREFIX}suggest — اقتراحات أغاني
+
+🎬 *أوامر الفيديو:*
+• ${PREFIX}play <اسم> — تحميل فيديو من يوتيوب
+• ${PREFIX}channel <اسم> — فيديوهات قناة يوتيوب
+
+📦 *أوامر التطبيقات:*
+• ${PREFIX}apk <اسم> — تحميل تطبيق APK (حتى ${MAX_FILE_SIZE_MB}MB)
+
+🖼️ *أوامر الصور:*
+• ${PREFIX}enhance — حسّن جودة صورة (رد على صورة)
+• ${PREFIX}sticker — صاوب ملصق (رد على صورة/فيديو)
+• ${PREFIX}toimg — حول ملصق لصورة (رد على ملصق)
+• ${PREFIX}ocr — اقرا النص من صورة (رد على صورة)
+
+🌤️ *أوامر أخرى:*
+• ${PREFIX}weather <مدينة> — حالة الطقس
+• ${PREFIX}menu — هاد القائمة
+
+╰━━━━━━━━━━━━━━━━━━━━╯
+💡 مثال: ${PREFIX}song يا ليل`;
+
+// ═══════════════════════════════════════════════
+// Keep-alive Server (لـ Render)
+// ═══════════════════════════════════════════════
 const app = express();
 app.get('/', (_, res) => res.send('🤖 Star6 Bot is alive!'));
 app.get('/health', (_, res) => res.json({ status: 'ok', uptime: process.uptime() }));
-app.listen(PORT, () => console.log(`🌐 Server on port ${PORT}`));
+app.listen(PORT, () => console.log(`🌐 Keep-alive server on port ${PORT}`));
 
+// ═══════════════════════════════════════════════
+// Redis Client
+// ═══════════════════════════════════════════════
 const redis = new Redis(REDIS_URL, {
     maxRetriesPerRequest: 5,
     enableReadyCheck: true,
     retryStrategy: (times) => Math.min(times * 200, 5000),
 });
-redis.on('connect', () => console.log('✅ Redis connected'));
-redis.on('error', (e) => console.error('❌ Redis error:', e.message));
 
+redis.on('connect', () => console.log('✅ Redis connected'));
+redis.on('ready', () => console.log('✅ Redis ready'));
+redis.on('error', (e) => console.error('❌ Redis error:', e.message));
+redis.on('close', () => console.log('⚠️ Redis connection closed'));
+redis.on('reconnecting', () => console.log('🔄 Redis reconnecting...'));
+
+// ═══════════════════════════════════════════════
+// الحالة العامة
+// ═══════════════════════════════════════════════
 let sock = null;
 let reconnectAttempts = 0;
 let isPairingInProgress = false;
 
+// ═══════════════════════════════════════════════
+// useRedisAuthState — حفظ الجلسة فـ Redis
+// ═══════════════════════════════════════════════
 async function useRedisAuthState(redisClient, prefix = 'baileys-star6') {
+    // كتابة بيانات فـ Redis
     const writeData = async (data, key) => {
-        await redisClient.set(`${prefix}:${key}`, JSON.stringify(data, BufferJSON.replacer));
-    };
-    const readData = async (key) => {
-        const data = await redisClient.get(`${prefix}:${key}`);
-        return data ? JSON.parse(data, BufferJSON.reviver) : null;
-    };
-    const removeData = async (key) => {
-        await redisClient.del(`${prefix}:${key}`);
+        try {
+            await redisClient.set(`${prefix}:${key}`, JSON.stringify(data, BufferJSON.replacer));
+        } catch (e) {
+            console.error(`❌ Redis write error (${key}):`, e.message);
+        }
     };
 
+    // قراءة بيانات من Redis
+    const readData = async (key) => {
+        try {
+            const data = await redisClient.get(`${prefix}:${key}`);
+            return data ? JSON.parse(data, BufferJSON.reviver) : null;
+        } catch (e) {
+            console.error(`❌ Redis read error (${key}):`, e.message);
+            return null;
+        }
+    };
+
+    // حذف بيانات من Redis
+    const removeData = async (key) => {
+        try {
+            await redisClient.del(`${prefix}:${key}`);
+        } catch (e) {
+            console.error(`❌ Redis delete error (${key}):`, e.message);
+        }
+    };
+
+    // نقراو creds أو نصنعو جداد
     let creds = await readData('creds');
     if (!creds) {
         creds = initAuthCreds();
@@ -88,6 +158,7 @@ async function useRedisAuthState(redisClient, prefix = 'baileys-star6') {
     const state = {
         creds,
         keys: {
+            // نجيبو مفاتيح معينة
             get: async (type, ids) => {
                 const data = {};
                 await Promise.all(ids.map(async (id) => {
@@ -99,13 +170,14 @@ async function useRedisAuthState(redisClient, prefix = 'baileys-star6') {
                 }));
                 return data;
             },
+            // نحفظو مجموعة مفاتيح
             set: async (data) => {
                 const tasks = [];
-                for (const cat in data) {
-                    for (const id in data[cat]) {
-                        const v = data[cat][id];
-                        const k = `${cat}-${id}`;
-                        tasks.push(v ? writeData(v, k) : removeData(k));
+                for (const category in data) {
+                    for (const id in data[category]) {
+                        const value = data[category][id];
+                        const key = `${category}-${id}`;
+                        tasks.push(value ? writeData(value, key) : removeData(key));
                     }
                 }
                 await Promise.all(tasks);
@@ -115,340 +187,797 @@ async function useRedisAuthState(redisClient, prefix = 'baileys-star6') {
 
     return {
         state,
-        saveCreds: async () => { await writeData(state.creds, 'creds'); },
+        saveCreds: async () => {
+            await writeData(state.creds, 'creds');
+        },
     };
 }
 
-function withTimeout(promise, ms, errMsg = 'timeout') {
-    return Promise.race([promise, new Promise((_, r) => setTimeout(() => r(new Error(errMsg)), ms))]);
+// ═══════════════════════════════════════════════
+// أدوات مساعدة
+// ═══════════════════════════════════════════════
+
+// Timeout wrapper
+function withTimeout(promise, ms, errorMsg = 'العملية خدات وقت طويل') {
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(errorMsg)), ms)),
+    ]);
 }
+
+// تنظيف اسم الملف
 function sanitize(name) {
-    return String(name || 'file').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    return String(name || 'file')
+        .replace(/[\\/:*?"<>|]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
 }
-function formatDuration(s) {
-    if (!s) return '0:00';
-    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
-    return h > 0 ? `${h}:${m.toString().padStart(2,'0')}:${sec.toString().padStart(2,'0')}` : `${m}:${sec.toString().padStart(2,'0')}`;
+
+// تحويل الثواني لصيغة MM:SS
+function formatDuration(seconds) {
+    if (!seconds) return '0:00';
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    return h > 0
+        ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+        : `${m}:${s.toString().padStart(2, '0')}`;
 }
+
+// تحويل Stream إلى Buffer
 async function streamToBuffer(stream) {
     if (Buffer.isBuffer(stream)) return stream;
     const chunks = [];
     for await (const chunk of stream) chunks.push(chunk);
     return Buffer.concat(chunks);
-}
-
+}// ═══════════════════════════════════════════════
+// 🔍 البحث فـ يوتيوب (مع Cookies)
+// ═══════════════════════════════════════════════
 async function searchYouTube(query) {
     const opts = {
-        dumpSingleJson: true, noWarnings: true, noCallHome: true, noCheckCertificates: true,
-        skipDownload: true, flatPlaylist: true,
+        dumpSingleJson: true,
+        noWarnings: true,
+        noCallHome: true,
+        noCheckCertificates: true,
+        skipDownload: true,
+        flatPlaylist: true,
         extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
         cookiefile: COOKIES_PATH,
     };
+
     try {
-        console.log(`🔍 [yt-dlp] "${query}"...`);
-        const r = await withTimeout(youtubedl(`ytsearch1:${query}`, opts), 30000, 'search timeout');
-        const v = r?.entries?.[0] || r;
-        if (v?.webpage_url) {
-            console.log(`✅ [yt-dlp] ${v.title}`);
+        console.log(`🔍 [yt-dlp] البحث عن: "${query}"...`);
+        const result = await withTimeout(
+            youtubedl(`ytsearch1:${query}`, opts),
+            30000,
+            'yt-dlp search timeout'
+        );
+
+        const video = result?.entries?.[0] || result;
+        if (video?.webpage_url) {
+            console.log(`✅ [yt-dlp] لقيت: ${video.title}`);
             return {
-                title: v.title || 'بدون عنوان', url: v.webpage_url,
-                duration: v.duration || 0, thumbnail: v.thumbnail || null,
-                author: v.uploader || v.channel || 'غير معروف',
+                title: video.title || 'بدون عنوان',
+                url: video.webpage_url,
+                duration: video.duration || 0,
+                thumbnail: video.thumbnail || null,
+                author: video.uploader || video.channel || 'غير معروف',
+                id: video.id,
+            };
+        } else {
+            console.log('⚠️ [yt-dlp] ما لقاش نتائج فالرد.');
+        }
+    } catch (e) {
+        console.error('❌ [yt-dlp] فشل البحث:', e.message);
+    }
+
+    return null;
+}
+
+// ═══════════════════════════════════════════════
+// 📦 تحميل APK (Aptoide + APKPure)
+// ═══════════════════════════════════════════════
+async function getApkInfo(query) {
+    // المحاولة 1: Aptoide
+    try {
+        const searchResults = await withTimeout(
+            aptoideSearch(query),
+            15000,
+            'Aptoide search timeout'
+        );
+        if (searchResults && searchResults.length > 0) {
+            const app = searchResults[0];
+            console.log(`✅ Aptoide: ${app.name}`);
+            const downloadInfo = await withTimeout(
+                aptoideDownload(app.id),
+                20000,
+                'Aptoide download timeout'
+            );
+            if (downloadInfo && downloadInfo.url) {
+                return { name: app.name, url: downloadInfo.url, source: 'aptoide' };
+            }
+        }
+    } catch (e) {
+        console.log(`⚠️ Aptoide failed: ${e.message}`);
+    }
+
+    // المحاولة 2: APKPure
+    try {
+        const searchRes = await withTimeout(
+            axios.get('https://api.pureapk.com/m/v3/cms/app_search', {
+                params: { hl: 'en', q: query },
+                timeout: 15000,
+                headers: { 'User-Agent': 'APKPure/3.19.35 (Aegon)' },
+            }),
+            15000,
+            'APKPure search timeout'
+        );
+
+        const firstApp = searchRes.data?.data?.[0];
+        if (firstApp?.package_name) {
+            const directUrl = `https://d.apkpure.com/b/APK/${firstApp.package_name}?version=latest`;
+            console.log(`✅ APKPure: ${firstApp.title || firstApp.package_name}`);
+            return {
+                name: firstApp.title || firstApp.package_name,
+                url: directUrl,
+                source: 'apkpure'
             };
         }
-    } catch (e) { console.error('❌ yt-dlp:', e.message); }
+    } catch (e) {
+        console.log(`⚠️ APKPure failed: ${e.message}`);
+    }
+
     return null;
 }
 
-async function getApkInfo(query) {
-    try {
-        const r = await withTimeout(aptoideSearch(query), 15000, 'apt search');
-        if (r?.length > 0) {
-            const app = r[0];
-            const d = await withTimeout(aptoideDownload(app.id), 20000, 'apt dl');
-            if (d?.url) { console.log(`✅ Aptoide: ${app.name}`); return { name: app.name, url: d.url }; }
-        }
-    } catch (e) { console.log(`⚠️ Aptoide: ${e.message}`); }
-    try {
-        const r = await withTimeout(axios.get('https://api.pureapk.com/m/v3/cms/app_search', {
-            params: { hl: 'en', q: query }, timeout: 15000,
-            headers: { 'User-Agent': 'APKPure/3.19.35 (Aegon)' },
-        }), 15000, 'apkpure');
-        const app = r.data?.data?.[0];
-        if (app?.package_name) {
-            console.log(`✅ APKPure: ${app.title}`);
-            return { name: app.title || app.package_name, url: `https://d.apkpure.com/b/APK/${app.package_name}?version=latest` };
-        }
-    } catch (e) { console.log(`⚠️ APKPure: ${e.message}`); }
-    return null;
-}
-
+// ═══════════════════════════════════════════════
+// 🚀 بدء البوت
+// ═══════════════════════════════════════════════
 async function startBot() {
     try {
+        // تحميل الجلسة من Redis
         const { state, saveCreds } = await useRedisAuthState(redis);
         const { version } = await fetchLatestWaWebVersion();
+
+        // إنشاء socket
         const rawSock = makeWASocket({
-            version, auth: state, logger: Pino({ level: 'warn' }),
+            version,
+            auth: state,
+            logger: Pino({ level: 'warn' }),
             browser: Browsers.macOS('Chrome'),
-            markOnlineOnConnect: false, syncFullHistory: false,
+            markOnlineOnConnect: false,
+            syncFullHistory: false,
             generateHighQualityLinkPreview: false,
             getMessage: async () => undefined,
-            connectTimeoutMs: 60000, defaultQueryTimeoutMs: 60000,
+            connectTimeoutMs: 60000,
+            defaultQueryTimeoutMs: 60000,
         });
+
+        // تغليف بـ baileys-antiban
         sock = wrapSocket(rawSock, {
-            rateLimit: { maxPerMinute: 15, maxPerHour: 200, maxPerDay: 1000, minDelayMs: 800, maxDelayMs: 3000 },
+            rateLimit: {
+                maxPerMinute: 15,
+                maxPerHour: 200,
+                maxPerDay: 1000,
+                minDelayMs: 800,
+                maxDelayMs: 3000,
+            },
             simulatePresence: true,
         });
+
         sock.ev.on('creds.update', saveCreds);
+
         let pairingCodeRequested = false;
 
+        // معالج الاتصال
         sock.ev.on('connection.update', async ({ connection, qr, lastDisconnect }) => {
+            // طلب كود الاقتران
             if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingCodeRequested) {
                 if (pairingAttempts >= MAX_PAIRING_ATTEMPTS) {
-                    console.log('⛔ حد المحاولات. تسنى 30 دقيقة.'); isPairingInProgress = false; return;
+                    console.log(`⛔ وصلتي للحد الأقصى ديال محاولات الاقتران (${MAX_PAIRING_ATTEMPTS}).`);
+                    console.log('⏳ تسنى 30 دقيقة قبل ما تحاول مرة أخرى.');
+                    isPairingInProgress = false;
+                    return;
                 }
-                pairingAttempts++; pairingCodeRequested = true; isPairingInProgress = true;
+
+                pairingAttempts++;
+                pairingCodeRequested = true;
+                isPairingInProgress = true;
+
                 try {
                     await delay(5000);
                     const code = await sock.requestPairingCode(PHONE_NUMBER);
-                    console.log(`📌 PAIRING CODE: ${code?.match(/.{1,4}/g)?.join('-') || code}`);
+                    const pretty = code?.match(/.{1,4}/g)?.join('-') || code;
+                    console.log('\n══════════════════════════════════');
+                    console.log(`📌 PAIRING CODE: ${pretty}`);
+                    console.log('══════════════════════════════════');
+                    console.log('فاتساب ← الإعدادات ← الأجهزة المرتبطة');
+                    console.log('← ربط جهاز ← الربط برقم الهاتف');
+                    console.log('══════════════════════════════════\n');
                 } catch (e) {
-                    console.error('❌ Pairing:', e.message);
-                    pairingCodeRequested = false; isPairingInProgress = false;
+                    console.error('❌ Pairing failed:', e.message);
+                    if (e.message?.includes('rate-overlimit') || e.message?.includes('429')) {
+                        console.log('⏳ واتساب حظر طلبات الاقتران مؤقتاً. تسنى 30 دقيقة.');
+                    }
+                    pairingCodeRequested = false;
+                    isPairingInProgress = false;
                 }
             }
+
+            // الاتصال نجح
             if (connection === 'open') {
-                console.log('✅ WhatsApp connected!');
-                console.log('💾 الجلسة فـ Redis');
-                reconnectAttempts = 0; pairingAttempts = 0; isPairingInProgress = false;
+                console.log('✅ WhatsApp connected successfully!');
+                console.log('💾 الجلسة محفوظة فـ Redis (ماغاديش تحتاج تعاود تربط)');
+                reconnectAttempts = 0;
+                pairingAttempts = 0;
+                isPairingInProgress = false;
             }
+
+            // الاتصال تسد
             if (connection === 'close') {
-                const sc = lastDisconnect?.error?.output?.statusCode;
-                let cls = null; try { cls = classifyDisconnect(sc); } catch {}
-                if (sc === DisconnectReason.restartRequired) { await delay(1000); startBot(); return; }
-                if (isPairingInProgress && !sock.authState.creds.registered) return;
-                if (cls?.category === 'rate-limited') { await delay(30000); startBot(); return; }
-                if (sc !== DisconnectReason.loggedOut && reconnectAttempts < 5) {
-                    reconnectAttempts++;
-                    await delay(cls?.backoffMs || Math.min(5000 * reconnectAttempts, 30000));
+                const statusCode = lastDisconnect?.error?.output?.statusCode;
+                let classification = null;
+                try {
+                    classification = classifyDisconnect(statusCode);
+                    console.log(`🔍 Disconnect: ${classification.message} (${classification.category})`);
+                } catch {
+                    console.log(`⚠️ Connection closed (code: ${statusCode})`);
+                }
+
+                // 515 = Restart Required
+                if (statusCode === DisconnectReason.restartRequired) {
+                    console.log('🔄 Restart required (515) — reconnecting immediately...');
+                    await delay(1000);
                     startBot();
+                    return;
+                }
+
+                // فمرحلة الاقتران
+                if (isPairingInProgress && !sock.authState.creds.registered) {
+                    console.log('⏸️ Pairing in progress — no auto-reconnect.');
+                    return;
+                }
+
+                // Rate limited
+                if (classification?.category === 'rate-limited') {
+                    console.log('⏳ Rate limited. Waiting 30s before reconnecting...');
+                    await delay(30000);
+                    startBot();
+                    return;
+                }
+
+                // إعادة الاتصال
+                const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+                if (shouldReconnect && reconnectAttempts < 5) {
+                    reconnectAttempts++;
+                    const backoff = classification?.backoffMs || Math.min(5000 * reconnectAttempts, 30000);
+                    console.log(`🔄 Reconnecting in ${backoff}ms...`);
+                    await delay(backoff);
+                    startBot();
+                } else if (statusCode === DisconnectReason.loggedOut) {
+                    console.log('❌ Logged out. Scan/repair needed.');
                 }
             }
         });
-        sock.ev.on('messages.upsert', handleMessage);
-    } catch (e) {
-        console.error('❌ startBot:', e);
-        await delay(10000); startBot();
-    }
-}
 
+        // استقبال الرسائل
+        sock.ev.on('messages.upsert', handleMessage);
+
+    } catch (e) {
+        console.error('❌ startBot error:', e);
+        await delay(10000);
+        startBot();
+    }
+}// ═══════════════════════════════════════════════
+// 📩 معالج الرسائل
+// ═══════════════════════════════════════════════
 async function handleMessage({ messages, type }) {
     if (type !== 'notify') return;
+
     const msg = messages[0];
-    if (!msg?.message || msg.key.fromMe || msg.key.remoteJid === 'status@broadcast') return;
+    if (!msg?.message) return;
+    if (msg.key.fromMe) return;
+    if (msg.key.remoteJid === 'status@broadcast') return;
+
     const jid = msg.key.remoteJid;
     if (!jid) return;
-    const text = msg.message.conversation || msg.message.extendedTextMessage?.text
-        || msg.message.imageMessage?.caption || msg.message.videoMessage?.caption || '';
+
+    const text = msg.message.conversation
+        || msg.message.extendedTextMessage?.text
+        || msg.message.imageMessage?.caption
+        || msg.message.videoMessage?.caption
+        || '';
+
+    // ردود ذكية بسيطة
     const lower = text.toLowerCase().trim();
-    if (lower === 'سلام' || lower === 'salam') {
-        await sock.sendMessage(jid, { text: 'وعليكم السلام 🌹 كتب .menu' }); return;
+    if (lower === 'سلام' || lower === 'salam' || lower.includes('صباح الخير')) {
+        await sock.sendMessage(jid, { text: 'وعليكم السلام 🌹 واش نقدر نعاونك بشي حاجة؟ كتب .menu' });
+        return;
     }
+    if (lower.includes('شكرا') || lower.includes('merci')) {
+        await sock.sendMessage(jid, { text: 'بلا جميل خويا 🌹 دايماً فـ الخدمة!' });
+        return;
+    }
+
     if (!text.startsWith(PREFIX)) return;
+
     const args = text.slice(PREFIX.length).trim().split(/\s+/);
     const cmd = args.shift()?.toLowerCase();
     const query = args.join(' ').trim();
-    console.log(`📩 ${PREFIX}${cmd} ${query}`);
+
+    console.log(`📩 [${jid}] ${PREFIX}${cmd} ${query}`);
+
     try {
         await sock.readMessages([msg.key]);
         await sock.sendPresenceUpdate('composing', jid);
         await delay(500 + Math.random() * 700);
+
         switch (cmd) {
-            case 'menu': case 'help': case 'start': await sock.sendMessage(jid, { text: MENU }, { quoted: msg }); break;
-            case 'song': case 'audio': case 'اغنية': await cmdSong(jid, query, msg); break;
-            case 'play': case 'video': case 'فيديو': await cmdPlay(jid, query, msg); break;
-            case 'channel': case 'قناة': await cmdChannel(jid, query, msg); break;
-            case 'apk': case 'app': case 'تطبيق': await cmdApk(jid, query, msg); break;
-            case 'suggest': case 'اقتراح': await cmdSuggest(jid, msg); break;
-            case 'enhance': case 'حسن': await cmdEnhance(jid, msg); break;
-            case 'sticker': case 'ملصق': await cmdSticker(jid, msg); break;
-            case 'toimg': case 'صورة': await cmdToImg(jid, msg); break;
-            case 'ocr': case 'اقرا': await cmdOcr(jid, msg); break;
-            case 'weather': case 'طقس': await cmdWeather(jid, query, msg); break;
+            case 'menu':
+            case 'help':
+            case 'start':
+                await sock.sendMessage(jid, { text: MENU }, { quoted: msg });
+                break;
+            case 'song':
+            case 'audio':
+            case 'اغنية':
+                await cmdSong(jid, query, msg);
+                break;
+            case 'play':
+            case 'video':
+            case 'فيديو':
+                await cmdPlay(jid, query, msg);
+                break;
+            case 'channel':
+            case 'قناة':
+                await cmdChannel(jid, query, msg);
+                break;
+            case 'apk':
+            case 'app':
+            case 'تطبيق':
+                await cmdApk(jid, query, msg);
+                break;
+            case 'suggest':
+            case 'اقتراح':
+                await cmdSuggest(jid, msg);
+                break;
+            case 'enhance':
+            case 'حسن':
+                await cmdEnhance(jid, msg);
+                break;
+            case 'sticker':
+            case 'ملصق':
+                await cmdSticker(jid, msg);
+                break;
+            case 'toimg':
+            case 'صورة':
+                await cmdToImg(jid, msg);
+                break;
+            case 'ocr':
+            case 'اقرا':
+                await cmdOcr(jid, msg);
+                break;
+            case 'weather':
+            case 'طقس':
+                await cmdWeather(jid, query, msg);
+                break;
+            default:
+                break;
         }
     } catch (e) {
-        console.error(`❌ ${cmd}:`, e.message);
-        await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }).catch(() => {});
+        console.error(`❌ Command "${cmd}" error:`, e.message);
+        await sock.sendMessage(jid, { text: `❌ خطأ: ${e.message}` }, { quoted: msg }).catch(() => {});
     }
 }
 
+// ═══════════════════════════════════════════════
+// 🎵 .song — تحميل أغنية MP3
+// ═══════════════════════════════════════════════
 async function cmdSong(jid, query, msg) {
-    if (!query) return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}song اسم` }, { quoted: msg });
+    if (!query) {
+        return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}song اسم الأغنية` }, { quoted: msg });
+    }
+
     await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
+
     const media = await searchYouTube(query);
-    if (!media) return sock.sendMessage(jid, { text: '❌ ما لقيتش نتائج.' }, { quoted: msg });
+    if (!media) {
+        return sock.sendMessage(jid, { text: '❌ ما لقيتش نتائج. جرب كلمة أخرى أو بالإنجليزية.' }, { quoted: msg });
+    }
+
+    // إرسال الصورة المصغرة
     if (media.thumbnail) {
-        try { await sock.sendMessage(jid, { image: { url: media.thumbnail }, caption: `🎵 *${media.title}*\n👤 ${media.author}\n\n⬇️ كنحمل...` }, { quoted: msg }); } catch {}
-    }
-    try {
-        const p = youtubedl.exec(media.url, {
-            extractAudio: true, audioFormat: 'mp3', audioQuality: 128, output: '-',
-            noWarnings: true, noCallHome: true, noCheckCertificates: true,
-            extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
-            cookiefile: COOKIES_PATH,
-        });
-        await sock.sendMessage(jid, {
-            audio: { stream: p.stdout }, mimetype: 'audio/mpeg',
-            fileName: `${sanitize(media.title)}.mp3`, ptt: false,
-        }, { quoted: msg, mediaUploadTimeoutMs: 300000 });
-    } catch (e) {
-        console.error('Song:', e.message);
-        await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg });
-    }
-}
-
-async function cmdPlay(jid, query, msg) {
-    if (!query) return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}play اسم` }, { quoted: msg });
-    await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
-    const media = await searchYouTube(query);
-    if (!media) return sock.sendMessage(jid, { text: '❌ ما لقيتش نتائج.' }, { quoted: msg });
-    if (media.thumbnail) {
-        try { await sock.sendMessage(jid, { image: { url: media.thumbnail }, caption: `🎬 *${media.title}*\n\n⬇️ كنحمل...` }, { quoted: msg }); } catch {}
-    }
-    try {
-        const p = youtubedl.exec(media.url, {
-            format: `best[filesize<${MAX_FILE_SIZE_MB}M]/best`, output: '-',
-            noWarnings: true, noCallHome: true, noCheckCertificates: true,
-            extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
-            cookiefile: COOKIES_PATH,
-        });
-        await sock.sendMessage(jid, {
-            video: { stream: p.stdout }, mimetype: 'video/mp4',
-            fileName: `${sanitize(media.title)}.mp4`, caption: `🎬 ${media.title}`,
-        }, { quoted: msg, mediaUploadTimeoutMs: 300000 });
-    } catch (e) {
-        console.error('Play:', e.message);
-        await sock.sendMessage(jid, { text: `❌ ${e.message}\n💡 جرب ${PREFIX}song` }, { quoted: msg });
-    }
-}
-
-async function cmdChannel(jid, query, msg) {
-    if (!query) return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}channel اسم` }, { quoted: msg });
-    await sock.sendMessage(jid, { text: `🔍 كنقلب على قناة: *${query}*...` }, { quoted: msg });
-    try {
-        const s = await withTimeout(youtubedl(`ytsearch1:${query} channel`, {
-            dumpSingleJson: true, skipDownload: true, flatPlaylist: true, noWarnings: true,
-            extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
-            cookiefile: COOKIES_PATH,
-        }), 25000, 'channel search');
-        const chUrl = s?.entries?.[0]?.channel_url || s?.channel_url;
-        if (!chUrl) return sock.sendMessage(jid, { text: '❌ ما لقيتش القناة.' }, { quoted: msg });
-        const v = await withTimeout(youtubedl(`${chUrl}/videos`, {
-            dumpSingleJson: true, skipDownload: true, flatPlaylist: true, playlistEnd: 10, noWarnings: true,
-            extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
-            cookiefile: COOKIES_PATH,
-        }), 40000, 'channel videos');
-        const videos = (v?.entries || []).filter(x => x.webpage_url && x.title);
-        if (!videos.length) return sock.sendMessage(jid, { text: '❌ ما فيهاش فيديوهات.' }, { quoted: msg });
-        const list = videos.map((x, i) => `${i + 1}. *${x.title}*`).join('\n');
-        await sock.sendMessage(jid, { text: `📺 *${query}:*\n\n${list}\n\n💡 ${PREFIX}play <الاسم>` }, { quoted: msg });
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
-}
-
-async function cmdApk(jid, query, msg) {
-    if (!query) return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}apk اسم` }, { quoted: msg });
-    await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
-    const info = await getApkInfo(query);
-    if (!info) return sock.sendMessage(jid, { text: '❌ ما لقيتش. جرب بالإنجليزية.' }, { quoted: msg });
-    try {
-        await sock.sendMessage(jid, { text: `📦 *${info.name}*\n⬇️ كنحمل...` }, { quoted: msg });
-        await sock.sendMessage(jid, {
-            document: { url: info.url },
-            mimetype: 'application/vnd.android.package-archive',
-            fileName: `${sanitize(info.name)}.apk`, caption: `✅ *${info.name}*`,
-        }, { quoted: msg, mediaUploadTimeoutMs: 300000 });
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
-}
-
-async function cmdSuggest(jid, msg) {
-    const cats = ['أغاني عربية جديدة', 'موسيقى راي', 'أغاني شعبية مغربية', 'موسيقى هادئة', 'أغاني راب عربي'];
-    const cat = cats[Math.floor(Math.random() * cats.length)];
-    const m = await searchYouTube(cat);
-    if (!m) return sock.sendMessage(jid, { text: '❌ جرب من بعد.' }, { quoted: msg });
-    await sock.sendMessage(jid, { image: m.thumbnail ? { url: m.thumbnail } : undefined, caption: `🎵 *${m.title}*\n\n💡 ${PREFIX}song ${m.title}` }, { quoted: msg });
-}
-
-async function cmdEnhance(jid, msg) {
-    const q = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-    if (!q?.imageMessage) return sock.sendMessage(jid, { text: '❌ رد على صورة.' }, { quoted: msg });
-    await sock.sendMessage(jid, { text: '🖼️ كنحسن...' }, { quoted: msg });
-    try {
-        const ci = msg.message.extendedTextMessage.contextInfo;
-        const st = await downloadMediaMessage({ key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: q }, 'buffer', {}, { logger: Pino({ level: 'silent' }) });
-        const buf = await streamToBuffer(st);
-        const enh = await sharp(buf).sharpen({ sigma: 1.2 }).modulate({ brightness: 1.08, saturation: 1.1 }).jpeg({ quality: 95 }).toBuffer();
-        await sock.sendMessage(jid, { image: enh, caption: '✅' }, { quoted: msg });
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
-}
-
-async function cmdSticker(jid, msg) {
-    const q = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-    if (!q || (!q.imageMessage && !q.videoMessage)) return sock.sendMessage(jid, { text: '❌ رد على صورة/فيديو.' }, { quoted: msg });
-    await sock.sendMessage(jid, { text: '🎨 كنصاوب...' }, { quoted: msg });
-    try {
-        const ci = msg.message.extendedTextMessage.contextInfo;
-        const st = await downloadMediaMessage({ key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: q }, 'buffer', {}, { logger: Pino({ level: 'silent' }) });
-        const buf = await streamToBuffer(st);
-        if (q.imageMessage) {
-            const w = await sharp(buf).resize(512, 512, { fit: 'inside' }).webp({ quality: 90 }).toBuffer();
-            await sock.sendMessage(jid, { sticker: w }, { quoted: msg });
-        } else {
-            const w = await new Promise((res, rej) => {
-                const o = []; const s = new PassThrough();
-                s.on('data', c => o.push(c)); s.on('end', () => res(Buffer.concat(o))); s.on('error', rej);
-                ffmpeg().input(buf).inputFormat('mp4').outputOptions(['-vcodec','libwebp','-vf','scale=512:512:force_original_aspect_ratio=decrease,fps=15','-loop','0','-an','-vsync','0','-t','00:00:05']).format('webp').on('error', rej).pipe(s, { end: true });
-            });
-            await sock.sendMessage(jid, { sticker: w }, { quoted: msg });
+        try {
+            await sock.sendMessage(jid, {
+                image: { url: media.thumbnail },
+                caption: `🎵 *${media.title}*\n👤 ${media.author}\n⏱️ ${formatDuration(media.duration)}\n\n⬇️ كنحمل الأغنية...`
+            }, { quoted: msg });
+        } catch (thumbErr) {
+            console.log('Thumbnail failed:', thumbErr.message);
         }
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
+    }
+
+    try {
+        const audioProcess = youtubedl.exec(media.url, {
+            extractAudio: true,
+            audioFormat: 'mp3',
+            audioQuality: 128,
+            output: '-',
+            noWarnings: true,
+            noCallHome: true,
+            noCheckCertificates: true,
+            extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
+            cookiefile: COOKIES_PATH,
+        });
+
+        await sock.sendMessage(jid, {
+            audio: { stream: audioProcess.stdout },
+            mimetype: 'audio/mpeg',
+            fileName: `${sanitize(media.title)}.mp3`,
+            ptt: false,
+        }, { quoted: msg, mediaUploadTimeoutMs: 300000 });
+
+    } catch (e) {
+        console.error('Song error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل التحميل: ${e.message}\n💡 جرب أغنية أخرى.` }, { quoted: msg });
+    }
 }
 
+// ═══════════════════════════════════════════════
+// 🎬 .play — تحميل فيديو
+// ═══════════════════════════════════════════════
+async function cmdPlay(jid, query, msg) {
+    if (!query) {
+        return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}play اسم الفيديو` }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
+
+    const media = await searchYouTube(query);
+    if (!media) {
+        return sock.sendMessage(jid, { text: '❌ ما لقيتش نتائج. جرب كلمة أخرى.' }, { quoted: msg });
+    }
+
+    if (media.thumbnail) {
+        try {
+            await sock.sendMessage(jid, {
+                image: { url: media.thumbnail },
+                caption: `🎬 *${media.title}*\n⏱️ ${formatDuration(media.duration)}\n\n⬇️ كنحمل الفيديو...`
+            }, { quoted: msg });
+        } catch {}
+    }
+
+    try {
+        const videoProcess = youtubedl.exec(media.url, {
+            format: `best[filesize<${MAX_FILE_SIZE_MB}M]/best`,
+            output: '-',
+            noWarnings: true,
+            noCallHome: true,
+            noCheckCertificates: true,
+            extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
+            cookiefile: COOKIES_PATH,
+        });
+
+        await sock.sendMessage(jid, {
+            video: { stream: videoProcess.stdout },
+            mimetype: 'video/mp4',
+            fileName: `${sanitize(media.title)}.mp4`,
+            caption: `🎬 ${media.title}`,
+        }, { quoted: msg, mediaUploadTimeoutMs: 300000 });
+
+    } catch (e) {
+        console.error('Play error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل التحميل: ${e.message}\n💡 جرب ${PREFIX}song للصوت فقط.` }, { quoted: msg });
+    }
+}// ═══════════════════════════════════════════════
+// 📺 .channel — فيديوهات قناة يوتيوب
+// ═══════════════════════════════════════════════
+async function cmdChannel(jid, query, msg) {
+    if (!query) {
+        return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}channel اسم القناة` }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, { text: `🔍 كنقلب على قناة: *${query}*...` }, { quoted: msg });
+
+    try {
+        const searchResult = await withTimeout(
+            youtubedl(`ytsearch1:${query} channel`, {
+                dumpSingleJson: true,
+                skipDownload: true,
+                flatPlaylist: true,
+                noWarnings: true,
+                extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
+                cookiefile: COOKIES_PATH,
+            }),
+            25000,
+            'البحث على القناة خد وقت طويل'
+        );
+
+        const channelUrl = searchResult?.entries?.[0]?.channel_url || searchResult?.channel_url;
+        if (!channelUrl) {
+            return sock.sendMessage(jid, { text: '❌ ما لقيتش القناة.' }, { quoted: msg });
+        }
+
+        const videosResult = await withTimeout(
+            youtubedl(`${channelUrl}/videos`, {
+                dumpSingleJson: true,
+                skipDownload: true,
+                flatPlaylist: true,
+                playlistEnd: 10,
+                noWarnings: true,
+                extractorArgs: 'youtube:player_skip=webpage,configs;player_client=tv,mweb,web_safari',
+                cookiefile: COOKIES_PATH,
+            }),
+            40000,
+            'جلب فيديوهات القناة خد وقت طويل'
+        );
+
+        const videos = (videosResult?.entries || []).filter(v => v.webpage_url && v.title);
+        if (videos.length === 0) {
+            return sock.sendMessage(jid, { text: '❌ القناة ما فيهاش فيديوهات.' }, { quoted: msg });
+        }
+
+        const list = videos.map((v, i) => `${i + 1}. *${v.title}*`).join('\n');
+        await sock.sendMessage(jid, {
+            text: `📺 *فيديوهات ${query}:*\n\n${list}\n\n💡 باش تحمل فيديو، كتب:\n${PREFIX}play <اسم الفيديو>`,
+        }, { quoted: msg });
+
+    } catch (e) {
+        console.error('Channel error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل جلب القناة: ${e.message}` }, { quoted: msg });
+    }
+}
+
+// ═══════════════════════════════════════════════
+// 📦 .apk — تحميل تطبيق
+// ═══════════════════════════════════════════════
+async function cmdApk(jid, query, msg) {
+    if (!query) {
+        return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}apk اسم التطبيق` }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
+
+    const apkInfo = await getApkInfo(query);
+    if (!apkInfo) {
+        return sock.sendMessage(jid, { text: '❌ ما لقيتش التطبيق. جرب اسم آخر (مثلاً: zarchiver).' }, { quoted: msg });
+    }
+
+    try {
+        await sock.sendMessage(jid, {
+            text: `📦 *${apkInfo.name}*\n⬇️ كنحمل...`
+        }, { quoted: msg });
+
+        await sock.sendMessage(jid, {
+            document: { url: apkInfo.url },
+            mimetype: 'application/vnd.android.package-archive',
+            fileName: `${sanitize(apkInfo.name)}.apk`,
+            caption: `✅ *${apkInfo.name}*`,
+        }, { quoted: msg, mediaUploadTimeoutMs: 300000 });
+
+    } catch (e) {
+        console.error('APK error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل التحميل: ${e.message}\n💡 جرب اسم آخر.` }, { quoted: msg });
+    }
+}
+
+// ═══════════════════════════════════════════════
+// 🎲 .suggest — اقتراحات
+// ═══════════════════════════════════════════════
+async function cmdSuggest(jid, msg) {
+    const cats = [
+        'أغاني عربية جديدة',
+        'موسيقى راي جزائرية',
+        'أغاني شعبية مغربية',
+        'موسيقى هادئة للاسترخاء',
+        'أغاني عربية كلاسيكية',
+        'أغاني راب عربي',
+    ];
+    const cat = cats[Math.floor(Math.random() * cats.length)];
+
+    const media = await searchYouTube(cat);
+    if (!media) {
+        return sock.sendMessage(jid, { text: '❌ ما لقيتش اقتراحات دابا. جرب من بعد.' }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, {
+        image: media.thumbnail ? { url: media.thumbnail } : undefined,
+        caption: `🎵 *اقتراح:* ${media.title}\n👤 ${media.author}\n\n💡 ${PREFIX}song ${media.title}`,
+    }, { quoted: msg });
+}
+
+// ═══════════════════════════════════════════════
+// 🖼️ .enhance — تحسين جودة صورة
+// ═══════════════════════════════════════════════
+async function cmdEnhance(jid, msg) {
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (!quoted?.imageMessage) {
+        return sock.sendMessage(jid, { text: `❌ خاصك ترد على صورة باش تحسنها.` }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, { text: '🖼️ كنحسن الجودة...' }, { quoted: msg });
+
+    try {
+        const ctxInfo = msg.message.extendedTextMessage.contextInfo;
+        const stream = await downloadMediaMessage(
+            { key: { remoteJid: jid, id: ctxInfo.stanzaId, participant: ctxInfo.participant }, message: quoted },
+            'buffer',
+            {},
+            { logger: Pino({ level: 'silent' }) }
+        );
+        const buffer = await streamToBuffer(stream);
+
+        const enhanced = await sharp(buffer)
+            .sharpen({ sigma: 1.2, m1: 0.5, m2: 1.5 })
+            .modulate({ brightness: 1.08, saturation: 1.1 })
+            .gamma(1.1)
+            .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+            .toBuffer();
+
+        await sock.sendMessage(jid, {
+            image: enhanced,
+            caption: '✅ تحسين الجودة بفضل *Star6 Bot*',
+        }, { quoted: msg });
+
+    } catch (e) {
+        console.error('Enhance error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل تحسين الصورة: ${e.message}` }, { quoted: msg });
+    }
+}
+
+// ═══════════════════════════════════════════════
+// 🎨 .sticker — صنع ملصق
+// ═══════════════════════════════════════════════
+async function cmdSticker(jid, msg) {
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (!quoted || (!quoted.imageMessage && !quoted.videoMessage)) {
+        return sock.sendMessage(jid, { text: `❌ خاصك ترد على صورة أو فيديو باش تصاوب ملصق.` }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, { text: '🎨 كنصاوب الملصق...' }, { quoted: msg });
+
+    try {
+        const ctxInfo = msg.message.extendedTextMessage.contextInfo;
+        const stream = await downloadMediaMessage(
+            { key: { remoteJid: jid, id: ctxInfo.stanzaId, participant: ctxInfo.participant }, message: quoted },
+            'buffer',
+            {},
+            { logger: Pino({ level: 'silent' }) }
+        );
+        const buffer = await streamToBuffer(stream);
+
+        if (quoted.imageMessage) {
+            const webp = await sharp(buffer)
+                .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: 90 })
+                .toBuffer();
+            await sock.sendMessage(jid, { sticker: webp }, { quoted: msg });
+        } else if (quoted.videoMessage) {
+            const webpBuffer = await new Promise((resolve, reject) => {
+                const outChunks = [];
+                const outStream = new PassThrough();
+                outStream.on('data', (c) => outChunks.push(c));
+                outStream.on('end', () => resolve(Buffer.concat(outChunks)));
+                outStream.on('error', reject);
+
+                ffmpeg()
+                    .input(buffer)
+                    .inputFormat('mp4')
+                    .outputOptions([
+                        '-vcodec', 'libwebp',
+                        '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,fps=15',
+                        '-loop', '0',
+                        '-an',
+                        '-vsync', '0',
+                        '-t', '00:00:05',
+                    ])
+                    .format('webp')
+                    .on('error', reject)
+                    .pipe(outStream, { end: true });
+            });
+            await sock.sendMessage(jid, { sticker: webpBuffer }, { quoted: msg });
+        }
+    } catch (e) {
+        console.error('Sticker error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل صنع الملصق: ${e.message}` }, { quoted: msg });
+    }
+}
+
+// ═══════════════════════════════════════════════
+// 🖼️ .toimg — تحويل ملصق لصورة
+// ═══════════════════════════════════════════════
 async function cmdToImg(jid, msg) {
-    const q = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-    if (!q?.stickerMessage) return sock.sendMessage(jid, { text: '❌ رد على ملصق.' }, { quoted: msg });
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (!quoted?.stickerMessage) {
+        return sock.sendMessage(jid, { text: `❌ خاصك ترد على ملصق باش تحولو لصورة.` }, { quoted: msg });
+    }
+
     try {
-        const ci = msg.message.extendedTextMessage.contextInfo;
-        const st = await downloadMediaMessage({ key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: q }, 'buffer', {}, { logger: Pino({ level: 'silent' }) });
-        const png = await sharp(await streamToBuffer(st)).png().toBuffer();
-        await sock.sendMessage(jid, { image: png, caption: '✅' }, { quoted: msg });
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
+        const ctxInfo = msg.message.extendedTextMessage.contextInfo;
+        const stream = await downloadMediaMessage(
+            { key: { remoteJid: jid, id: ctxInfo.stanzaId, participant: ctxInfo.participant }, message: quoted },
+            'buffer',
+            {},
+            { logger: Pino({ level: 'silent' }) }
+        );
+        const buffer = await streamToBuffer(stream);
+        const png = await sharp(buffer).png().toBuffer();
+        await sock.sendMessage(jid, { image: png, caption: '✅ ها هي الصورة' }, { quoted: msg });
+    } catch (e) {
+        console.error('ToImg error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل التحويل: ${e.message}` }, { quoted: msg });
+    }
 }
 
+// ═══════════════════════════════════════════════
+// 📄 .ocr — استخراج النص من صورة
+// ═══════════════════════════════════════════════
 async function cmdOcr(jid, msg) {
-    const q = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-    if (!q?.imageMessage) return sock.sendMessage(jid, { text: '❌ رد على صورة.' }, { quoted: msg });
-    await sock.sendMessage(jid, { text: '🔍 كنقرا...' }, { quoted: msg });
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (!quoted?.imageMessage) {
+        return sock.sendMessage(jid, { text: `❌ خاصك ترد على صورة باش تقرا النص.` }, { quoted: msg });
+    }
+
+    await sock.sendMessage(jid, { text: '🔍 كنقرا النص... (أول مرة كتاخد وقت)' }, { quoted: msg });
+
     try {
-        const ci = msg.message.extendedTextMessage.contextInfo;
-        const st = await downloadMediaMessage({ key: { remoteJid: jid, id: ci.stanzaId, participant: ci.participant }, message: q }, 'buffer', {}, { logger: Pino({ level: 'silent' }) });
-        const pr = await sharp(await streamToBuffer(st)).grayscale().normalize().toBuffer();
-        const { data: { text } } = await Tesseract.recognize(pr, 'eng', { logger: () => {} });
-        await sock.sendMessage(jid, { text: `📄 *النص:*\n\n${text.trim() || '(فارغ)'}` }, { quoted: msg });
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
+        const ctxInfo = msg.message.extendedTextMessage.contextInfo;
+        const stream = await downloadMediaMessage(
+            { key: { remoteJid: jid, id: ctxInfo.stanzaId, participant: ctxInfo.participant }, message: quoted },
+            'buffer',
+            {},
+            { logger: Pino({ level: 'silent' }) }
+        );
+        const buffer = await streamToBuffer(stream);
+        const processed = await sharp(buffer).grayscale().normalize().toBuffer();
+        const { data: { text } } = await Tesseract.recognize(processed, 'eng', { logger: () => {} });
+        const cleanText = text.trim();
+        await sock.sendMessage(jid, {
+            text: `📄 *النص المستخرج:*\n\n${cleanText || '(ما لقيتش نص واضح)'}`,
+        }, { quoted: msg });
+    } catch (e) {
+        console.error('OCR error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل قراءة النص: ${e.message}` }, { quoted: msg });
+    }
 }
 
+// ═══════════════════════════════════════════════
+// 🌤️ .weather — حالة الطقس
+// ═══════════════════════════════════════════════
 async function cmdWeather(jid, query, msg) {
-    if (!query) return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}weather Casablanca` }, { quoted: msg });
+    if (!query) {
+        return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}weather Casablanca` }, { quoted: msg });
+    }
+
     try {
-        const r = await axios.get(`https://wttr.in/${encodeURIComponent(query)}?format=j1`, { timeout: 15000, headers: { 'User-Agent': 'curl/7.68.0' } });
-        const c = r.data?.current_condition?.[0];
-        if (!c) return sock.sendMessage(jid, { text: '❌ ما لقيتش.' }, { quoted: msg });
-        await sock.sendMessage(jid, { text: `🌤️ *${query}:*\n🌡️ ${c.temp_C}°C\n📝 ${c.weatherDesc?.[0]?.value || ''}\n💧 ${c.humidity}%\n💨 ${c.windspeedKmph} km/h` }, { quoted: msg });
-    } catch (e) { await sock.sendMessage(jid, { text: `❌ ${e.message}` }, { quoted: msg }); }
+        const res = await axios.get(`https://wttr.in/${encodeURIComponent(query)}?format=j1`, {
+            timeout: 15000,
+            headers: { 'User-Agent': 'curl/7.68.0' },
+        });
+
+        const current = res.data?.current_condition?.[0];
+        if (!current) {
+            return sock.sendMessage(jid, { text: '❌ ما لقيتش معلومات الطقس.' }, { quoted: msg });
+        }
+
+        await sock.sendMessage(jid, {
+            text: `🌤️ *الطقس فـ ${query}:*\n\n🌡️ الحرارة: ${current.temp_C}°C\n📝 الوصف: ${current.weatherDesc?.[0]?.value || ''}\n💧 الرطوبة: ${current.humidity}%\n💨 الرياح: ${current.windspeedKmph} km/h\n🌡️ الإحساس: ${current.FeelsLikeC}°C`,
+        }, { quoted: msg });
+
+    } catch (e) {
+        console.error('Weather error:', e.message);
+        await sock.sendMessage(jid, { text: `❌ فشل جلب الطقس: ${e.message}` }, { quoted: msg });
+    }
 }
 
-process.on('unhandledRejection', (e) => console.error('Unhandled:', e));
-process.on('uncaughtException', (e) => console.error('Uncaught:', e));
+// ═══════════════════════════════════════════════
+// 🚀 تشغيل البوت
+// ═══════════════════════════════════════════════
+process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e));
+process.on('uncaughtException', (e) => console.error('Uncaught exception:', e));
 
-startBot().catch((e) => { console.error('❌ Fatal:', e); process.exit(1); });
-```
+startBot().catch((e) => {
+    console.error('❌ Fatal startup error:', e);
+    process.exit(1);
+});

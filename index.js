@@ -1,11 +1,10 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const express = require('express');
 const http = require('http');
-const qrcode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
-const { exec } = require('child_process');
+const readline = require('readline');
 
 const app = express();
 const server = http.createServer(app);
@@ -14,15 +13,13 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-let qrCodeData = '';
 let connectionStatus = 'disconnected';
 let clientPhoneNumber = '';
+let pairingCodeText = '';
 let sock = null;
 
-const downloadsDir = path.join(__dirname, 'downloads');
-if (!fs.existsSync(downloadsDir)) {
-    fs.mkdirSync(downloadsDir, { recursive: true });
-}
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+const question = (text) => new Promise((resolve) => rl.question(text, resolve));
 
 async function startBot() {
     const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, 'auth_info'));
@@ -30,28 +27,46 @@ async function startBot() {
     sock = makeWASocket({
         auth: state,
         logger: pino({ level: 'silent' }),
-        printQRInTerminal: true
+        browser: Browsers.macOS("Chrome") // محاكاة متصفح لتفادي الحظر
     });
 
     sock.ev.on('creds.update', saveCreds);
 
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect, qr } = update;
-        if (qr) {
-            qrCodeData = qr;
-            connectionStatus = 'qr_ready';
+    // إذا لم يكن الهاتف مسجلاً من قبل، اطلب رقم الهاتف للحصول على كود الاقتران
+    if (!sock.authState.creds.registered) {
+        // يمكنك تعديل رقم هاتفك هنا مباشرة أو إدخاله عبر السجلات (Logs)
+        // صيغة الرقم الدولي بدون علامة + مثال: 212600000000
+        const phoneNumber = process.env.PHONE_NUMBER || await question('الرجاء إدخال رقم هاتفك مع رمز الدولة (مثال 2126XXXXXXXX): ');
+        
+        if (phoneNumber) {
+            setTimeout(async () => {
+                try {
+                    let code = await sock.requestPairingCode(phoneNumber.trim());
+                    code = code?.match(/.{1,4}/g)?.join("-") || code;
+                    pairingCodeText = code;
+                    console.log(`\n========================================`);
+                    console.log(`🔑 كود الربط الخاص بك هو: ${code}`);
+                    console.log(`========================================\n`);
+                } catch (e) {
+                    console.error('خطأ أثناء طلب كود الاقتران:', e);
+                }
+            }, 4000);
         }
+    }
+
+    sock.ev.on('connection.update', (update) => {
+        const { connection, lastDisconnect } = update;
         if (connection === 'close') {
             const shouldReconnect = lastDisconnect.error?.output?.statusCode !== DisconnectReason.loggedOut;
             connectionStatus = 'disconnected';
             if (shouldReconnect) startBot();
         } else if (connection === 'open') {
             connectionStatus = 'connected';
-            qrCodeData = '';
+            pairingCodeText = '';
             if (sock.user && sock.user.id) {
                 clientPhoneNumber = sock.user.id.split(':')[0];
             }
-            console.log('✅ Bot connected successfully!');
+            console.log('✅ Bot connected successfully to WhatsApp!');
         }
     });
 
@@ -102,7 +117,7 @@ async function startBot() {
 }
 
 app.get('/', (req, res) => {
-    res.send(`<h1>WhatsApp *6 Bot is Running!</h1><p>Status: ${connectionStatus}</p><p>Phone: ${clientPhoneNumber}</p>`);
+    res.send(`<h1>WhatsApp *6 Bot - Pairing Mode</h1><p>Status: ${connectionStatus}</p><p>Phone: ${clientPhoneNumber}</p><p><b>Pairing Code:</b> ${pairingCodeText || 'Not generated yet (Check Render Logs)'}</p>`);
 });
 
 server.listen(PORT, () => {

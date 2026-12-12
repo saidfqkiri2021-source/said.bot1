@@ -1,14 +1,26 @@
-   {
-     "name": "whatsapp-star6-bot",
-     "version": "1.0.0",
-     "main": "index.js",
-     "scripts": {
-       "start": "node index.js"
-     },
-     "dependencies": {
-       "@whiskeysockets/baileys": "^6.7.13",
-       "express": "^4.19.2",
-       "pino": "^9.0.0",
-       "qrcode": "^1.5.3"
-     }
-   }
+{
+  "name": "whatsapp-star6-bot",
+  "version": "2.0.0",
+  "description": "Star6 WhatsApp Bot - APK, YouTube, Songs, Suggestions",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20.0.0 <23.0.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "@distube/ytdl-core": "^4.16.4",
+    "@whiskeysockets/baileys": "^6.7.13",
+    "axios": "^1.7.9",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "ffmpeg-static": "^5.2.0",
+    "fluent-ffmpeg": "^2.1.3",
+    "pino": "^9.5.0",
+    "qrcode": "^1.5.4",
+    "yt-search": "^2.13.1"
+  }
+}

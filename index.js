@@ -65,15 +65,12 @@ let isPairingInProgress = false;
 async function startBot() {
     try {
         const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-
-        // 🔥 FIX: نستعملو fetchLatestWaWebVersion باش نضمنو أحدث نسخة ديال WhatsApp Web
         const { version } = await fetchLatestWaWebVersion();
 
         sock = makeWASocket({
             version,
             auth: state,
             logger: Pino({ level: 'warn' }),
-            // 🔥 FIX: macOS ضروري باش نتجنبو 405 Connection Failure
             browser: Browsers.macOS('Chrome'),
             markOnlineOnConnect: false,
             syncFullHistory: false,
@@ -88,6 +85,7 @@ async function startBot() {
         let pairingCodeRequested = false;
 
         sock.ev.on('connection.update', async ({ connection, qr, lastDisconnect }) => {
+            // طلب كود الاقتران مرة وحدة فقط
             if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingCodeRequested) {
                 pairingCodeRequested = true;
                 isPairingInProgress = true;
@@ -120,7 +118,16 @@ async function startBot() {
 
                 console.log(`⚠️ Connection closed (code: ${code}). Reconnect: ${shouldReconnect}`);
 
-                if (isPairingInProgress) {
+                // 🔥 FIX: 515 = Restart Required (بعد قبول الاقتران). خاصنا نعاودو الاتصال فوراً.
+                if (code === DisconnectReason.restartRequired) {
+                    console.log('🔄 Restart required (515) — reconnecting immediately...');
+                    await delay(1000); // وقت صغير باش يتسجل creds
+                    startBot();
+                    return;
+                }
+
+                // إلا كنا فمرحلة الاقتران ومازال ما دخلناش الكود، ما نعاودوش
+                if (isPairingInProgress && !sock.authState.creds.registered) {
                     console.log('⏸️ Pairing in progress — no auto-reconnect.');
                     return;
                 }
@@ -184,30 +191,25 @@ async function handleMessage({ messages, type }) {
             case 'start':
                 await sock.sendMessage(jid, { text: MENU }, { quoted: msg });
                 break;
-
             case 'song':
             case 'audio':
             case 'اغنية':
                 await cmdSong(jid, query, msg);
                 break;
-
             case 'play':
             case 'video':
             case 'فيديو':
                 await cmdPlay(jid, query, msg);
                 break;
-
             case 'apk':
             case 'app':
             case 'تطبيق':
                 await cmdApk(jid, query, msg);
                 break;
-
             case 'suggest':
             case 'اقتراح':
                 await cmdSuggest(jid, msg);
                 break;
-
             default:
                 break;
         }
@@ -224,25 +226,16 @@ async function cmdSong(jid, query, msg) {
     if (!query) {
         return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}song اسم الأغنية` }, { quoted: msg });
     }
-
     await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
-
     const { videos } = await yts(query);
     if (!videos?.length) {
         return sock.sendMessage(jid, { text: '❌ ما لقيتش نتائج' }, { quoted: msg });
     }
-
     const v = videos[0];
     await sock.sendMessage(jid, {
         text: `🎵 *${v.title}*\n👤 ${v.author?.name || '?'}\n⏱️ ${v.timestamp}\n\n⬇️ كنحمل...`
     }, { quoted: msg });
-
-    const audioStream = ytdl(v.url, {
-        filter: 'audioonly',
-        quality: 'highestaudio',
-        highWaterMark: 1 << 25,
-    });
-
+    const audioStream = ytdl(v.url, { filter: 'audioonly', quality: 'highestaudio', highWaterMark: 1 << 25 });
     const mp3 = new PassThrough();
     const convert = new Promise((resolve, reject) => {
         ffmpeg(audioStream)
@@ -252,14 +245,12 @@ async function cmdSong(jid, query, msg) {
             .on('end', resolve)
             .pipe(mp3, { end: true });
     });
-
     await sock.sendMessage(jid, {
         audio: { stream: mp3 },
         mimetype: 'audio/mpeg',
         fileName: `${sanitize(v.title)}.mp3`,
         ptt: false,
     }, { quoted: msg });
-
     await convert.catch((e) => console.error('ffmpeg error:', e.message));
 }
 
@@ -270,37 +261,21 @@ async function cmdPlay(jid, query, msg) {
     if (!query) {
         return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}play اسم الفيديو` }, { quoted: msg });
     }
-
     await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
-
     const { videos } = await yts(query);
     if (!videos?.length) {
         return sock.sendMessage(jid, { text: '❌ ما لقيتش نتائج' }, { quoted: msg });
     }
-
     const v = videos[0];
     const info = await ytdl.getInfo(v.url);
-
     const format = info.formats
-        .filter(f =>
-            f.hasAudio && f.hasVideo &&
-            f.contentLength &&
-            parseInt(f.contentLength) < MAX_VIDEO_BYTES
-        )
+        .filter(f => f.hasAudio && f.hasVideo && f.contentLength && parseInt(f.contentLength) < MAX_VIDEO_BYTES)
         .sort((a, b) => (b.height || 0) - (a.height || 0))[0];
-
     if (!format) {
-        return sock.sendMessage(jid, {
-            text: `❌ الفيديو كبير بزاف (>45MB). جرب ${PREFIX}song للصوت فقط.`
-        }, { quoted: msg });
+        return sock.sendMessage(jid, { text: `❌ الفيديو كبير بزاف (>45MB). جرب ${PREFIX}song للصوت فقط.` }, { quoted: msg });
     }
-
-    await sock.sendMessage(jid, {
-        text: `🎬 *${v.title}*\n⏱️ ${v.timestamp}\n📥 كنحمل...`
-    }, { quoted: msg });
-
+    await sock.sendMessage(jid, { text: `🎬 *${v.title}*\n⏱️ ${v.timestamp}\n📥 كنحمل...` }, { quoted: msg });
     const stream = ytdl.downloadFromInfo(info, { format });
-
     await sock.sendMessage(jid, {
         video: { stream },
         mimetype: 'video/mp4',
@@ -316,43 +291,29 @@ async function cmdApk(jid, query, msg) {
     if (!query) {
         return sock.sendMessage(jid, { text: `❌ مثال: ${PREFIX}apk اسم التطبيق` }, { quoted: msg });
     }
-
     await sock.sendMessage(jid, { text: `🔍 كنقلب على: *${query}*...` }, { quoted: msg });
-
     try {
         const searchRes = await axios.get('https://ws75.aptoide.com/api/7/apps/search', {
-            params: { query, limit: 5 },
-            timeout: 20000,
+            params: { query, limit: 5 }, timeout: 20000,
         });
-
         const app = searchRes.data?.datasets?.search?.[0];
         if (!app) {
             return sock.sendMessage(jid, { text: '❌ ما لقيتش التطبيق' }, { quoted: msg });
         }
-
         const metaRes = await axios.get('https://ws75.aptoide.com/api/7/app/getMeta', {
-            params: { package_name: app.package },
-            timeout: 20000,
+            params: { package_name: app.package }, timeout: 20000,
         });
-
         const file = metaRes.data?.nodes?.meta?.data?.file;
         if (!file?.path) {
             return sock.sendMessage(jid, { text: '❌ ما لقيتش رابط التحميل' }, { quoted: msg });
         }
-
         const sizeMB = file.filesize ? (file.filesize / 1024 / 1024).toFixed(1) : '?';
-        await sock.sendMessage(jid, {
-            text: `📦 *${app.name}*\n📌 ${app.package}\n💾 ${sizeMB} MB\n\n⬇️ كنحمل...`
-        }, { quoted: msg });
-
+        await sock.sendMessage(jid, { text: `📦 *${app.name}*\n📌 ${app.package}\n💾 ${sizeMB} MB\n\n⬇️ كنحمل...` }, { quoted: msg });
         const dl = await axios.get(file.path, {
-            responseType: 'arraybuffer',
-            timeout: 180000,
-            maxContentLength: 100 * 1024 * 1024,
-            maxBodyLength: 100 * 1024 * 1024,
+            responseType: 'arraybuffer', timeout: 180000,
+            maxContentLength: 100 * 1024 * 1024, maxBodyLength: 100 * 1024 * 1024,
             headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13)' },
         });
-
         await sock.sendMessage(jid, {
             document: Buffer.from(dl.data),
             mimetype: 'application/vnd.android.package-archive',
@@ -361,9 +322,7 @@ async function cmdApk(jid, query, msg) {
         }, { quoted: msg });
     } catch (e) {
         console.error('APK error:', e.message);
-        await sock.sendMessage(jid, {
-            text: `❌ فشل التحميل: ${e.message}\n💡 جرب اسم آخر.`
-        }, { quoted: msg });
+        await sock.sendMessage(jid, { text: `❌ فشل التحميل: ${e.message}\n💡 جرب اسم آخر.` }, { quoted: msg });
     }
 }
 
@@ -371,23 +330,11 @@ async function cmdApk(jid, query, msg) {
 // .suggest — اقتراحات
 // ═══════════════════════════════════════════════
 async function cmdSuggest(jid, msg) {
-    const cats = [
-        'أغاني عربية جديدة 2026',
-        'موسيقى راي جزائرية',
-        'أغاني شعبية مغربية',
-        'موسيقى هادئة للاسترخاء',
-        'أغاني عربية كلاسيكية',
-        'أغاني راب عربي',
-    ];
-
+    const cats = ['أغاني عربية جديدة 2026', 'موسيقى راي جزائرية', 'أغاني شعبية مغربية', 'موسيقى هادئة للاسترخاء', 'أغاني عربية كلاسيكية', 'أغاني راب عربي'];
     const cat = cats[Math.floor(Math.random() * cats.length)];
     const { videos } = await yts(cat);
     const picks = videos.slice(0, 5);
-
-    const list = picks.map((v, i) =>
-        `${i + 1}. *${v.title}*\n   ⏱️ ${v.timestamp} • 👤 ${v.author?.name || '?'}`
-    ).join('\n\n');
-
+    const list = picks.map((v, i) => `${i + 1}. *${v.title}*\n   ⏱️ ${v.timestamp} • 👤 ${v.author?.name || '?'}`).join('\n\n');
     await sock.sendMessage(jid, {
         text: `🎵 *اقتراحات ليك (${cat}):*\n\n${list}\n\n💡 ${PREFIX}song <الاسم>\n💡 ${PREFIX}play <الاسم>`,
     }, { quoted: msg });
@@ -397,11 +344,7 @@ async function cmdSuggest(jid, msg) {
 // أدوات
 // ═══════════════════════════════════════════════
 function sanitize(name) {
-    return String(name || 'file')
-        .replace(/[\\/:*?"<>|]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 80);
+    return String(name || 'file').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
 process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e));

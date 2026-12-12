@@ -1,7 +1,7 @@
 {
   "name": "whatsapp-star6-bot",
-  "version": "7.0.0",
-  "description": "Star6 Bot - Multi-Source Fallback Edition",
+  "version": "8.0.0",
+  "description": "Star6 Bot - Large File Streaming Edition",
   "type": "module",
   "main": "index.js",
   "engines": {
@@ -11,9 +11,9 @@
     "start": "node index.js"
   },
   "dependencies": {
+    "gimaa-baileys": "^1.0.0",
     "@distube/ytdl-core": "^4.16.4",
     "@lurepos/apkpure": "^0.1.5",
-    "@whiskeysockets/baileys": "^7.2.0",
     "axios": "^1.7.9",
     "baileys-antiban": "^4.10.0",
     "dotenv": "^16.4.7",

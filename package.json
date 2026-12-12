@@ -1,7 +1,7 @@
 {
   "name": "whatsapp-star6-bot",
-  "version": "8.1.0",
-  "description": "Star6 Bot - Stable APK + Large File Streaming Edition",
+  "version": "9.0.0",
+  "description": "Star6 Bot - Redis Persistence Edition",
   "type": "module",
   "main": "index.js",
   "engines": {
@@ -20,6 +20,7 @@
     "express": "^4.21.2",
     "ffmpeg-static": "^5.2.0",
     "fluent-ffmpeg": "^2.1.3",
+    "ioredis": "^5.4.1",
     "pino": "^9.5.0",
     "sharp": "^0.33.5",
     "tesseract.js": "^5.1.1",

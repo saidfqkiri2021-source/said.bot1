@@ -71,15 +71,17 @@ async function startBot() {
             const waVer = await fetchLatestWaWebVersion();
             version = waVer.version;
         } catch {
-            const { version: bv } = await import('@whiskeysockets/baileys').then(m => m.fetchLatestBaileysVersion());
-            version = bv;
+            const mod = await import('@whiskeysockets/baileys');
+            const bv = await mod.fetchLatestBaileysVersion();
+            version = bv.version;
         }
 
         sock = makeWASocket({
             version,
             auth: state,
             logger: Pino({ level: 'warn' }),
-            browser: Browsers.ubuntu('Chrome'),
+            // 🔥 FIX: macOS بدل ubuntu باش نتجنبو خطأ 405 Connection Failure
+            browser: Browsers.macOS('Chrome'),
             markOnlineOnConnect: false,
             syncFullHistory: false,
             generateHighQualityLinkPreview: false,

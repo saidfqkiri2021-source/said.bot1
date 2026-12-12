@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-star6-bot",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Star6 WhatsApp Bot - APK, YouTube, Songs, Suggestions",
   "type": "module",
   "main": "index.js",
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@distube/ytdl-core": "^4.16.4",
-    "@whiskeysockets/baileys": "^6.7.18",
+    "@whiskeysockets/baileys": "^7.0.0-rc.9",
     "axios": "^1.7.9",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

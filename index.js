@@ -3,7 +3,7 @@ import express from 'express';
 import makeWASocket, {
     useMultiFileAuthState,
     DisconnectReason,
-    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     Browsers,
     delay,
 } from '@whiskeysockets/baileys';
@@ -15,7 +15,6 @@ import ffmpeg from 'fluent-ffmpeg';
 import ffmpegPath from 'ffmpeg-static';
 import { PassThrough } from 'stream';
 
-// إعداد FFmpeg
 ffmpeg.setFfmpegPath(ffmpegPath);
 
 // ═══════════════════════════════════════════════
@@ -25,11 +24,8 @@ const PHONE_NUMBER = process.env.PHONE_NUMBER || '212619008366';
 const PREFIX = process.env.PREFIX || '.';
 const PORT = process.env.PORT || 3000;
 const SESSION_DIR = process.env.SESSION_DIR || 'auth_info';
-const MAX_VIDEO_BYTES = 45 * 1024 * 1024; // 45MB
+const MAX_VIDEO_BYTES = 45 * 1024 * 1024;
 
-// ═══════════════════════════════════════════════
-// قائمة الأوامر
-// ═══════════════════════════════════════════════
 const MENU = `╭━━━『 *🤖 STAR6 BOT* 』━━━╮
 
 🎵 *الأوامر ديال الأغاني:*
@@ -49,7 +45,7 @@ const MENU = `╭━━━『 *🤖 STAR6 BOT* 』━━━╮
 💡 مثال: ${PREFIX}song يا ليل`;
 
 // ═══════════════════════════════════════════════
-// سيرفر keep-alive
+// Keep-alive Server
 // ═══════════════════════════════════════════════
 const app = express();
 app.get('/', (_, res) => res.send('🤖 Star6 Bot is alive!'));
@@ -57,10 +53,11 @@ app.get('/health', (_, res) => res.json({ status: 'ok', uptime: process.uptime()
 app.listen(PORT, () => console.log(`🌐 Keep-alive server on port ${PORT}`));
 
 // ═══════════════════════════════════════════════
-// المتغيرات العامة
+// الحالة العامة
 // ═══════════════════════════════════════════════
 let sock = null;
 let reconnectAttempts = 0;
+let isPairingInProgress = false;
 
 // ═══════════════════════════════════════════════
 // بدء البوت
@@ -68,7 +65,15 @@ let reconnectAttempts = 0;
 async function startBot() {
     try {
         const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-        const { version } = await fetchLatestBaileysVersion();
+
+        let version;
+        try {
+            const waVer = await fetchLatestWaWebVersion();
+            version = waVer.version;
+        } catch {
+            const { version: bv } = await import('@whiskeysockets/baileys').then(m => m.fetchLatestBaileysVersion());
+            version = bv;
+        }
 
         sock = makeWASocket({
             version,
@@ -85,12 +90,13 @@ async function startBot() {
 
         sock.ev.on('creds.update', saveCreds);
 
-        let pairingRequested = false;
+        let pairingCodeRequested = false;
 
         sock.ev.on('connection.update', async ({ connection, qr, lastDisconnect }) => {
-            // طلب كود الاقتران من بعد ما يكون الsocket جاهز
-            if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingRequested) {
-                pairingRequested = true;
+            // طلب كود الاقتران مرة وحدة فقط
+            if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingCodeRequested) {
+                pairingCodeRequested = true;
+                isPairingInProgress = true;
                 try {
                     await delay(5000);
                     const code = await sock.requestPairingCode(PHONE_NUMBER);
@@ -103,15 +109,15 @@ async function startBot() {
                     console.log('══════════════════════════════════\n');
                 } catch (e) {
                     console.error('❌ Pairing failed:', e.message);
-                    pairingRequested = false;
-                    await delay(5000);
+                    pairingCodeRequested = false;
+                    isPairingInProgress = false;
                 }
             }
 
             if (connection === 'open') {
                 console.log('✅ WhatsApp connected successfully!');
                 reconnectAttempts = 0;
-                pairingRequested = true;
+                isPairingInProgress = false;
             }
 
             if (connection === 'close') {
@@ -120,9 +126,14 @@ async function startBot() {
 
                 console.log(`⚠️ Connection closed (code: ${code}). Reconnect: ${shouldReconnect}`);
 
-                if (shouldReconnect && reconnectAttempts < 10) {
+                if (isPairingInProgress) {
+                    console.log('⏸️ Pairing in progress — no auto-reconnect.');
+                    return;
+                }
+
+                if (shouldReconnect && reconnectAttempts < 5) {
                     reconnectAttempts++;
-                    const backoff = Math.min(3000 * reconnectAttempts, 30000);
+                    const backoff = Math.min(5000 * reconnectAttempts, 30000);
                     console.log(`🔄 Reconnecting in ${backoff}ms...`);
                     await delay(backoff);
                     startBot();
@@ -171,7 +182,7 @@ async function handleMessage({ messages, type }) {
     try {
         await sock.readMessages([msg.key]);
         await sock.sendPresenceUpdate('composing', jid);
-        await delay(700 + Math.random() * 800); // تأخير عشوائي (anti-ban)
+        await delay(700 + Math.random() * 800);
 
         switch (cmd) {
             case 'menu':
@@ -213,7 +224,7 @@ async function handleMessage({ messages, type }) {
 }
 
 // ═══════════════════════════════════════════════
-// أمر .song - تحميل أغنية MP3
+// .song — تحميل أغنية MP3
 // ═══════════════════════════════════════════════
 async function cmdSong(jid, query, msg) {
     if (!query) {
@@ -239,7 +250,6 @@ async function cmdSong(jid, query, msg) {
     });
 
     const mp3 = new PassThrough();
-
     const convert = new Promise((resolve, reject) => {
         ffmpeg(audioStream)
             .audioBitrate(128)
@@ -249,7 +259,6 @@ async function cmdSong(jid, query, msg) {
             .pipe(mp3, { end: true });
     });
 
-    // نرسلو الstream ونستنو التحويل فالخلفية
     await sock.sendMessage(jid, {
         audio: { stream: mp3 },
         mimetype: 'audio/mpeg',
@@ -261,7 +270,7 @@ async function cmdSong(jid, query, msg) {
 }
 
 // ═══════════════════════════════════════════════
-// أمر .play - تحميل فيديو
+// .play — تحميل فيديو
 // ═══════════════════════════════════════════════
 async function cmdPlay(jid, query, msg) {
     if (!query) {
@@ -280,8 +289,7 @@ async function cmdPlay(jid, query, msg) {
 
     const format = info.formats
         .filter(f =>
-            f.hasAudio &&
-            f.hasVideo &&
+            f.hasAudio && f.hasVideo &&
             f.contentLength &&
             parseInt(f.contentLength) < MAX_VIDEO_BYTES
         )
@@ -289,7 +297,7 @@ async function cmdPlay(jid, query, msg) {
 
     if (!format) {
         return sock.sendMessage(jid, {
-            text: `❌ الفيديو كبير بزاف (>45MB). جرب ${PREFIX}song باش تحمل الصوت فقط.`
+            text: `❌ الفيديو كبير بزاف (>45MB). جرب ${PREFIX}song للصوت فقط.`
         }, { quoted: msg });
     }
 
@@ -308,7 +316,7 @@ async function cmdPlay(jid, query, msg) {
 }
 
 // ═══════════════════════════════════════════════
-// أمر .apk - تحميل تطبيقات
+// .apk — تحميل تطبيق من Aptoide
 // ═══════════════════════════════════════════════
 async function cmdApk(jid, query, msg) {
     if (!query) {
@@ -360,13 +368,13 @@ async function cmdApk(jid, query, msg) {
     } catch (e) {
         console.error('APK error:', e.message);
         await sock.sendMessage(jid, {
-            text: `❌ فشل التحميل: ${e.message}\n\n💡 جرب اسم آخر أو تأكد من الاتصال`
+            text: `❌ فشل التحميل: ${e.message}\n💡 جرب اسم آخر.`
         }, { quoted: msg });
     }
 }
 
 // ═══════════════════════════════════════════════
-// أمر .suggest - اقتراحات
+// .suggest — اقتراحات
 // ═══════════════════════════════════════════════
 async function cmdSuggest(jid, msg) {
     const cats = [
@@ -382,17 +390,17 @@ async function cmdSuggest(jid, msg) {
     const { videos } = await yts(cat);
     const picks = videos.slice(0, 5);
 
-    const list = picks.map((v, i) => {
-        return `${i + 1}. *${v.title}*\n   ⏱️ ${v.timestamp} • 👤 ${v.author?.name || '?'}`;
-    }).join('\n\n');
+    const list = picks.map((v, i) =>
+        `${i + 1}. *${v.title}*\n   ⏱️ ${v.timestamp} • 👤 ${v.author?.name || '?'}`
+    ).join('\n\n');
 
     await sock.sendMessage(jid, {
-        text: `🎵 *اقتراحات ليك (${cat}):*\n\n${list}\n\n💡 ${PREFIX}song <الاسم> لتحميل أغنية\n💡 ${PREFIX}play <الاسم> لتحميل فيديو`,
+        text: `🎵 *اقتراحات ليك (${cat}):*\n\n${list}\n\n💡 ${PREFIX}song <الاسم>\n💡 ${PREFIX}play <الاسم>`,
     }, { quoted: msg });
 }
 
 // ═══════════════════════════════════════════════
-// أدوات مساعدة
+// أدوات
 // ═══════════════════════════════════════════════
 function sanitize(name) {
     return String(name || 'file')
@@ -402,9 +410,6 @@ function sanitize(name) {
         .slice(0, 80);
 }
 
-// ═══════════════════════════════════════════════
-// بدء التشغيل
-// ═══════════════════════════════════════════════
 process.on('unhandledRejection', (e) => console.error('Unhandled rejection:', e));
 process.on('uncaughtException', (e) => console.error('Uncaught exception:', e));
 

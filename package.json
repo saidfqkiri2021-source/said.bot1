@@ -1,7 +1,7 @@
 {
   "name": "whatsapp-star6-bot",
-  "version": "10.0.0",
-  "description": "Star6 Bot - Cobalt & Fallback Edition",
+  "version": "11.0.0",
+  "description": "Star6 Bot - Complete Edition with Cookies & Redis",
   "type": "module",
   "main": "index.js",
   "engines": {
@@ -16,7 +16,6 @@
     "aptoide-scraper": "^1.0.1",
     "axios": "^1.7.9",
     "baileys-antiban": "^4.10.0",
-    "cobalt-api": "^1.0.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "ffmpeg-static": "^5.2.0",

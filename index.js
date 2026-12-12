@@ -1,32 +1,49 @@
 const makeWASocket = require('@whiskeysockets/baileys').default
-const { useMultiFileAuthState } = require('@whiskeysockets/baileys')
+const { useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys')
 
 async function connectToWhatsApp() {
-    // 1. تحميل الجلسة من الملفات (إلا كانت كاينة)
     const { state, saveCreds } = await useMultiFileAuthState('auth_info')
 
-    // 2. إنشاء الـ socket **بلا** ما نعرضو QR
     const sock = makeWASocket({
         auth: state,
-        // متديرش printQRInTerminal هنا حيت كتستعمل pairing code
+        // ماتديرش printQRInTerminal هنا، حيت كتستعمل pairing code
     })
 
-    // 3. نطلب الكود غير إلا كان الحساب مازال ما مسجلش
-    if (!sock.authState.creds.registered) {
-        // ⚠️ الرقم خاصو يكون بكود الدولة، بلا + أو أقواس أو شرطات
-        const phoneNumber = '212619008366' // مثال للمغرب
-        const code = await sock.requestPairingCode(phoneNumber)
-        console.log(`📌 الكود ديالك هو: ${code}`)
-        console.log('دخلو فواتساب فـ: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف')
-    }
+    let pairingCodeRequested = false; // باش ماتطلبش الكود أكثر من مرة
 
-    // 4. نحفظو أي تغيير فالجلسة (مهم باش ما تحتاجش تعاود الكود فكل مرة)
-    sock.ev.on('creds.update', saveCreds)
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, qr, lastDisconnect } = update;
 
-    // 5. نستقبلو الرسائل (هنا كتربط الـ handlers ديالك)
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-        // كود معالجة الرسائل ديالك هنا
-    })
+        // 👇 هنا كتحط طلب الكود: إما ملي كيوقع qr أو connection === 'connecting'
+        if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingCodeRequested) {
+            pairingCodeRequested = true;
+            try {
+                // ⚠️ الرقم بلا + أو مسافات أو أقواس
+                const phoneNumber = '212619008366';
+                const code = await sock.requestPairingCode(phoneNumber);
+                console.log(`📌 الكود ديالك هو: ${code}`);
+                console.log('دخلو فواتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف');
+            } catch (error) {
+                console.error('❌ فشل طلب كود الاقتران:', error);
+                pairingCodeRequested = false; // باش تقدر تعاود المحاولة إلا فشل
+            }
+        }
+
+        // 👇 إدارة الاتصال وإعادة المحاولة
+        if (connection === 'close') {
+            const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+            console.log('⚠️ الاتصال تسد. واش نعاود نحاول؟', shouldReconnect);
+            if (shouldReconnect) {
+                connectToWhatsApp(); // إعادة الاتصال
+            }
+        }
+
+        if (connection === 'open') {
+            console.log('✅ البوت مرتبط بنجاح!');
+        }
+    });
+
+    sock.ev.on('creds.update', saveCreds);
 }
 
 connectToWhatsApp()

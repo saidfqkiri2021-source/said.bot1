@@ -66,21 +66,14 @@ async function startBot() {
     try {
         const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
 
-        let version;
-        try {
-            const waVer = await fetchLatestWaWebVersion();
-            version = waVer.version;
-        } catch {
-            const mod = await import('@whiskeysockets/baileys');
-            const bv = await mod.fetchLatestBaileysVersion();
-            version = bv.version;
-        }
+        // 🔥 FIX: نستعملو fetchLatestWaWebVersion باش نضمنو أحدث نسخة ديال WhatsApp Web
+        const { version } = await fetchLatestWaWebVersion();
 
         sock = makeWASocket({
             version,
             auth: state,
             logger: Pino({ level: 'warn' }),
-            // 🔥 FIX: macOS بدل ubuntu باش نتجنبو خطأ 405 Connection Failure
+            // 🔥 FIX: macOS ضروري باش نتجنبو 405 Connection Failure
             browser: Browsers.macOS('Chrome'),
             markOnlineOnConnect: false,
             syncFullHistory: false,
@@ -95,7 +88,6 @@ async function startBot() {
         let pairingCodeRequested = false;
 
         sock.ev.on('connection.update', async ({ connection, qr, lastDisconnect }) => {
-            // طلب كود الاقتران مرة وحدة فقط
             if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingCodeRequested) {
                 pairingCodeRequested = true;
                 isPairingInProgress = true;

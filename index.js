@@ -2,9 +2,7 @@ const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers
 const pino = require('pino');
 const express = require('express');
 const http = require('http');
-const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
 
 const app = express();
 const server = http.createServer(app);
@@ -15,11 +13,9 @@ app.use(express.urlencoded({ extended: true }));
 
 let connectionStatus = 'disconnected';
 let clientPhoneNumber = '';
-let pairingCodeText = '';
+let pairingCodeText = 'جاري توليد الكود (انتظر 10 ثوانٍ)...';
 let sock = null;
-
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-const question = (text) => new Promise((resolve) => rl.question(text, resolve));
+let hasRequestedCode = false;
 
 async function startBot() {
     const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, 'auth_info'));
@@ -27,30 +23,33 @@ async function startBot() {
     sock = makeWASocket({
         auth: state,
         logger: pino({ level: 'silent' }),
-        browser: Browsers.macOS("Chrome") // محاكاة متصفح لتفادي الحظر
+        browser: Browsers.macOS("Chrome")
     });
 
     sock.ev.on('creds.update', saveCreds);
 
-    // إذا لم يكن الهاتف مسجلاً من قبل، اطلب رقم الهاتف للحصول على كود الاقتران
-    if (!sock.authState.creds.registered) {
-        // يمكنك تعديل رقم هاتفك هنا مباشرة أو إدخاله عبر السجلات (Logs)
-        // صيغة الرقم الدولي بدون علامة + مثال: 212600000000
-        const phoneNumber = process.env.PHONE_NUMBER || await question('الرجاء إدخال رقم هاتفك مع رمز الدولة (مثال 2126XXXXXXXX): ');
+    // طلب الكود مرة واحدة فقط إذا لم يتم التسجيل
+    if (!sock.authState.creds.registered && !hasRequestedCode) {
+        hasRequestedCode = true;
+        const phoneNumber = process.env.PHONE_NUMBER;
         
         if (phoneNumber) {
             setTimeout(async () => {
                 try {
+                    console.log(`\n⏳ جاري طلب كود الاقتران للرقم: ${phoneNumber} ...`);
                     let code = await sock.requestPairingCode(phoneNumber.trim());
                     code = code?.match(/.{1,4}/g)?.join("-") || code;
                     pairingCodeText = code;
                     console.log(`\n========================================`);
-                    console.log(`🔑 كود الربط الخاص بك هو: ${code}`);
+                    console.log(`🔑 كود الربط الثابت الخاص بك هو: ${code}`);
                     console.log(`========================================\n`);
                 } catch (e) {
-                    console.error('خطأ أثناء طلب كود الاقتران:', e);
+                    console.error('خطأ أثناء طلب كود الاقتران:', e.message);
+                    hasRequestedCode = false; // إعادة المحاولة إيلا وقع خطأ
                 }
-            }, 4000);
+            }, 5000);
+        } else {
+            pairingCodeText = 'الرجاء إدخال رقم الهاتف في Environment Variables باسم PHONE_NUMBER';
         }
     }
 
@@ -59,10 +58,14 @@ async function startBot() {
         if (connection === 'close') {
             const shouldReconnect = lastDisconnect.error?.output?.statusCode !== DisconnectReason.loggedOut;
             connectionStatus = 'disconnected';
-            if (shouldReconnect) startBot();
+            if (shouldReconnect && !sock.authState.creds.registered) {
+                // الحفاظ على نفس حالة الكود وعدم تكرار الطلب العشوائي
+            } else if (shouldReconnect) {
+                startBot();
+            }
         } else if (connection === 'open') {
             connectionStatus = 'connected';
-            pairingCodeText = '';
+            pairingCodeText = 'متصل بنجاح ✅';
             if (sock.user && sock.user.id) {
                 clientPhoneNumber = sock.user.id.split(':')[0];
             }
@@ -117,7 +120,22 @@ async function startBot() {
 }
 
 app.get('/', (req, res) => {
-    res.send(`<h1>WhatsApp *6 Bot - Pairing Mode</h1><p>Status: ${connectionStatus}</p><p>Phone: ${clientPhoneNumber}</p><p><b>Pairing Code:</b> ${pairingCodeText || 'Not generated yet (Check Render Logs)'}</p>`);
+    res.send(`<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8"><title>Star6 Bot</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="bg-slate-900 text-white flex items-center justify-center h-screen">
+    <div class="bg-slate-800 p-8 rounded-2xl shadow-xl text-center max-w-sm w-full border border-slate-700">
+        <h1 class="text-xl font-bold mb-4 text-emerald-400">🤖 بوت واتساب *6</h1>
+        <p class="text-sm text-slate-300 mb-2">حالة الاتصال: <span class="font-bold text-yellow-400">${connectionStatus}</span></p>
+        <p class="text-sm text-slate-300 mb-4">رقم الهاتف: <span class="font-bold">${clientPhoneNumber || 'غير متصل بعد'}</span></p>
+        <div class="bg-slate-900 p-4 rounded-xl border border-slate-700">
+            <p class="text-xs text-slate-400 mb-1">🔑 كود الاقتران (Pairing Code):</p>
+            <p class="text-2xl font-mono font-bold tracking-widest text-emerald-300">${pairingCodeText}</p>
+        </div>
+        <p class="text-xs text-slate-500 mt-4">قم بإدخال هذا الكود في واتساب (ربط باستخدام رقم الهاتف)</p>
+    </div>
+</body>
+</html>`);
 });
 
 server.listen(PORT, () => {
